@@ -4,8 +4,7 @@ name: Build RAJU AI EDITOR APK
 on:
   workflow_dispatch:
   push:
-    paths:
-      - '.github/workflows/android.yml'
+    branches: [main]
 
 jobs:
   build:
@@ -15,27 +14,44 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract Android project
-        run: |
-          mkdir -p /tmp/raju-source
-          ZIP=$(find . -maxdepth 1 -name '*.zip' | head -n 1)
-          test -n "$ZIP"
-          unzip -o "$ZIP" -d /tmp/raju-source
-          PROJECT=$(find /tmp/raju-source -name settings.gradle.kts -printf '%h\n' | head -n 1)
-          test -n "$PROJECT"
-          cp -a "$PROJECT"/. .
-
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      - name: Extract Android project
+        run: |
+          mkdir -p /tmp/raju-source
+          ZIP=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "Project ZIP not found"
+            exit 1
+          fi
+          unzip -o "$ZIP" -d /tmp/raju-source
+          PROJECT=$(find /tmp/raju-source -name settings.gradle.kts -printf '%h\n' | head -n 1)
+          if [ -z "$PROJECT" ]; then
+            echo "Project settings.gradle.kts not found"
+            exit 1
+          fi
+          cp -a "$PROJECT"/. .
+
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export ANDROID_SDK_ROOT=$ANDROID_HOME
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "SDK Manager not found"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/gradle-build-action@v3
         with:
           gradle-version: '8.9'
 
