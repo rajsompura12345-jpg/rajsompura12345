@@ -5,6 +5,7 @@ status=$?
 mkdir -p shots
 adb pull /sdcard/Pictures/RajuShots shots || true
 # Small copies of the screenshots go into the log, so the screens can be reviewed from there.
+sudo apt-get install -y -qq imagemagick > /dev/null 2>&1 || true
 find shots -name '*.png' | sort | while read -r f; do
   n=$(basename "$f" .png)
   convert "$f" -resize 480x480 -quality 60 "/tmp/$n.jpg" && base64 -w 1000 "/tmp/$n.jpg" | sed "s/^/IMG:$n:/"
