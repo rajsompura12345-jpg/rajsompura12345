@@ -8,6 +8,59 @@ package com.raju.aieditor.edit
 
 const val MIN_CLIP_MS = 200L
 
+/** Effect used where a clip ends and the next one begins. */
+enum class Transition(val label: String) {
+    NONE("None"),
+    FADE_BLACK("Fade black"),
+    FADE_WHITE("Flash white"),
+    ZOOM("Zoom"),
+    SLIDE("Slide"),
+}
+
+/** y is the height on screen: 1 is the top edge, -1 the bottom edge. */
+enum class TextPosition(val label: String, val y: Float) {
+    TOP("Top", 0.65f),
+    MIDDLE("Middle", 0f),
+    BOTTOM("Bottom", -0.65f),
+}
+
+/** fraction is the letter size compared with the video width. */
+enum class TextSize(val label: String, val fraction: Float) {
+    SMALL("Small", 0.05f),
+    MEDIUM("Medium", 0.075f),
+    LARGE("Large", 0.11f),
+}
+
+enum class TextAnimation(val label: String) {
+    NONE("None"),
+    FADE("Fade"),
+    SLIDE_UP("Slide up"),
+    POP("Pop"),
+}
+
+const val WHITE = -1 // 0xFFFFFFFF
+
+/** Text drawn over the video between two times on the timeline. */
+data class TextLayer(
+    val id: Long,
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val position: TextPosition = TextPosition.BOTTOM,
+    val size: TextSize = TextSize.MEDIUM,
+    val color: Int = WHITE,
+    val animation: TextAnimation = TextAnimation.FADE,
+)
+
+/** One background song for the whole video. It repeats if the video is longer. */
+data class Music(
+    val uri: String,
+    val name: String,
+    val durationMs: Long,
+    val startMs: Long = 0L,
+    val volume: Float = 0.8f,
+)
+
 data class Clip(
     val id: Long,
     val uri: String,
@@ -15,6 +68,7 @@ data class Clip(
     val sourceDurationMs: Long,
     val startMs: Long = 0L,
     val endMs: Long = sourceDurationMs,
+    val transition: Transition = Transition.NONE,
 ) {
     val durationMs: Long get() = endMs - startMs
 }
@@ -37,6 +91,10 @@ data class Project(
     val ratio: CanvasRatio = CanvasRatio.PORTRAIT,
     /** true: crop to fill the frame. false: fit inside with black bars. */
     val fill: Boolean = false,
+    val texts: List<TextLayer> = emptyList(),
+    val music: Music? = null,
+    /** Loudness of the sound recorded in the videos, 0 to 1. */
+    val videoVolume: Float = 1f,
 )
 
 fun List<Clip>.totalMs(): Long = sumOf { it.durationMs }
@@ -63,7 +121,8 @@ fun List<Clip>.splitAt(positionMs: Long): List<Clip> {
     if (offset < MIN_CLIP_MS || clip.durationMs - offset < MIN_CLIP_MS) return this
     val cut = clip.startMs + offset
     return toMutableList().also {
-        it[index] = clip.copy(endMs = cut)
+        // The old transition stays at the end, which now belongs to the second piece.
+        it[index] = clip.copy(endMs = cut, transition = Transition.NONE)
         it.add(index + 1, clip.copy(id = nextId(), startMs = cut))
     }
 }

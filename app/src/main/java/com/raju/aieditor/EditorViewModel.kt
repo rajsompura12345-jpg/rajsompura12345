@@ -13,14 +13,18 @@ import com.raju.aieditor.edit.CanvasRatio
 import com.raju.aieditor.edit.Clip
 import com.raju.aieditor.edit.GALLERY_FOLDER
 import com.raju.aieditor.edit.History
+import com.raju.aieditor.edit.MIN_CLIP_MS
 import com.raju.aieditor.edit.Project
 import com.raju.aieditor.edit.ProjectStore
+import com.raju.aieditor.edit.TextLayer
+import com.raju.aieditor.edit.Transition
 import com.raju.aieditor.edit.VideoExporter
 import com.raju.aieditor.edit.duplicate
 import com.raju.aieditor.edit.locate
 import com.raju.aieditor.edit.move
 import com.raju.aieditor.edit.nextId
 import com.raju.aieditor.edit.readClip
+import com.raju.aieditor.edit.readMusic
 import com.raju.aieditor.edit.saveToGallery
 import com.raju.aieditor.edit.splitAt
 import com.raju.aieditor.edit.totalMs
@@ -62,6 +66,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var export by mutableStateOf<ExportState>(ExportState.Idle)
         private set
 
+    /** Text being edited right now; shown in the preview before it is saved. */
+    var draftText by mutableStateOf<TextLayer?>(null)
+
     val activeClip: Clip?
         get() {
             val clips = project.clips
@@ -72,14 +79,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun addVideos(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val context = getApplication<Application>()
-        uris.forEach { uri ->
-            // Read-only access that survives restarting the app.
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-        }
+        uris.forEach { keepReadAccess(it) }
         viewModelScope.launch {
             val read = withContext(Dispatchers.IO) { uris.mapNotNull { readClip(context, it, 0L) } }
             var clips = project.clips
@@ -87,6 +87,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             change(project.copy(clips = clips))
             val failed = uris.size - read.size
             if (failed > 0) message = "$failed file(s) could not be opened as video"
+        }
+    }
+
+    /** Read-only access that survives restarting the app. */
+    private fun keepReadAccess(uri: Uri) {
+        runCatching {
+            getApplication<Application>().contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
         }
     }
 
@@ -120,6 +129,66 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         selectedId = id
         change(project.copy(clips = project.clips.move(id, by)))
     }
+
+    /** A new text starting at the playhead. It is added only when saved. */
+    fun newText(words: String): TextLayer {
+        val total = project.clips.totalMs()
+        val start = positionMs.coerceIn(0L, (total - MIN_CLIP_MS).coerceAtLeast(0L))
+        val id = (project.texts.maxOfOrNull { it.id } ?: 0L) + 1
+        return TextLayer(id, words, start, (start + 3000).coerceAtMost(total))
+    }
+
+    fun saveText(layer: TextLayer) {
+        val exists = project.texts.any { it.id == layer.id }
+        val texts = if (exists) {
+            project.texts.map { if (it.id == layer.id) layer else it }
+        } else {
+            project.texts + layer
+        }
+        change(project.copy(texts = texts))
+    }
+
+    fun deleteText(id: Long) = change(project.copy(texts = project.texts.filterNot { it.id == id }))
+
+    fun setTransition(clipId: Long, transition: Transition) = change(
+        project.copy(
+            clips = project.clips.map {
+                if (it.id == clipId) it.copy(transition = transition) else it
+            }
+        )
+    )
+
+    /** Puts the same transition between all clips. */
+    fun setTransitionEverywhere(transition: Transition) = change(
+        project.copy(
+            clips = project.clips.mapIndexed { index, clip ->
+                if (index < project.clips.lastIndex) clip.copy(transition = transition) else clip
+            }
+        )
+    )
+
+    fun setMusic(uri: Uri) {
+        val context = getApplication<Application>()
+        keepReadAccess(uri)
+        viewModelScope.launch {
+            val music = withContext(Dispatchers.IO) { readMusic(context, uri) }
+            if (music == null) {
+                message = "This file could not be opened as music"
+            } else {
+                change(project.copy(music = music))
+            }
+        }
+    }
+
+    fun setMusicVolume(volume: Float) =
+        change(project.copy(music = project.music?.copy(volume = volume)))
+
+    fun setMusicStart(startMs: Long) =
+        change(project.copy(music = project.music?.copy(startMs = startMs)))
+
+    fun removeMusic() = change(project.copy(music = null))
+
+    fun setVideoVolume(volume: Float) = change(project.copy(videoVolume = volume))
 
     fun setRatio(ratio: CanvasRatio) = change(project.copy(ratio = ratio))
 

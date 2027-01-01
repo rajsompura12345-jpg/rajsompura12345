@@ -2,10 +2,24 @@ package com.raju.aieditor.edit
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.media.MediaCodecList
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.media3.common.Effect
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
+import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.MatrixTransformation
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.OverlaySettings
+import androidx.media3.effect.RgbMatrix
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -15,6 +29,7 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import com.google.common.collect.ImmutableList
 import java.io.File
 
 const val GALLERY_FOLDER = "Movies/RajuAIEditor"
@@ -36,17 +51,43 @@ class VideoExporter(private val context: Context) {
         } else {
             Presentation.LAYOUT_SCALE_TO_FIT
         }
-        val items = project.clips.map { clip ->
+        val music = project.music?.takeIf { it.volume > 0f }
+        // Sound only needs processing when its loudness changes or it is mixed with music.
+        val changeSound = music != null || project.videoVolume < 1f
+        // Each text is drawn once and shared by all the clips it appears on.
+        val pictures = project.texts.associateWith { renderText(it, width) }
+
+        val items = project.clips.mapIndexed { index, clip ->
+            val clipStart = project.clips.startOf(index)
+            val clock = ClipClock()
+            val video = mutableListOf<Effect>(
+                Presentation.createForWidthAndHeight(width, height, layout)
+            )
+            val incoming = project.clips.getOrNull(index - 1)?.transition ?: Transition.NONE
+            if (incoming != Transition.NONE || clip.transition != Transition.NONE) {
+                video += transitionEffects(clip, incoming, clock)
+            }
+            val visible = project.texts.filter {
+                it.startMs < clipStart + clip.durationMs && it.endMs > clipStart
+            }
+            if (visible.isNotEmpty()) {
+                val overlays: List<TextureOverlay> = visible.map {
+                    TimedText(pictures.getValue(it), it, clipStart, clock)
+                }
+                video += OverlayEffect(ImmutableList.copyOf(overlays))
+            }
+            val audio = if (changeSound) audioProcessors(project.videoVolume) else emptyList()
             EditedMediaItem.Builder(clip.toMediaItem())
-                .setEffects(
-                    Effects(
-                        emptyList(),
-                        listOf(Presentation.createForWidthAndHeight(width, height, layout))
-                    )
-                )
+                .setEffects(Effects(audio, video))
                 .build()
         }
-        val composition = Composition.Builder(EditedMediaItemSequence(items))
+        val videoSequence = EditedMediaItemSequence(items)
+        val builder = if (music == null) {
+            Composition.Builder(videoSequence)
+        } else {
+            Composition.Builder(videoSequence, musicSequence(music))
+        }
+        val composition = builder
             // Keeps sound working when some clips have audio and others do not.
             .experimentalSetForceAudioTrack(true)
             // HDR phone footage is converted to normal colour so all clips match.
@@ -86,6 +127,84 @@ class VideoExporter(private val context: Context) {
     fun cancel() {
         transformer?.cancel()
         transformer = null
+    }
+}
+
+private const val SAMPLE_RATE = 44_100
+
+/** Converts to one common stereo format and applies the loudness. */
+private fun audioProcessors(volume: Float): List<AudioProcessor> {
+    val resample = SonicAudioProcessor().apply { setOutputSampleRateHz(SAMPLE_RATE) }
+    val mix = ChannelMixingAudioProcessor()
+    for (channels in 1..2) {
+        mix.putChannelMixingMatrix(ChannelMixingMatrix.create(channels, 2).scaleBy(volume))
+    }
+    return listOf(resample, mix)
+}
+
+/** The song, repeated or cut so that it ends with the video. */
+private fun musicSequence(music: Music): EditedMediaItemSequence {
+    val song = MediaItem.Builder()
+        .setUri(Uri.parse(music.uri))
+        .setClippingConfiguration(
+            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(music.startMs).build()
+        )
+        .build()
+    val item = EditedMediaItem.Builder(song)
+        .setRemoveVideo(true)
+        .setEffects(Effects(audioProcessors(music.volume), emptyList()))
+        .build()
+    return EditedMediaItemSequence(listOf(item), /* isLooping= */ true)
+}
+
+/** Time since the first frame of one clip. */
+private class ClipClock {
+    private var firstUs = Long.MIN_VALUE
+
+    fun ms(timeUs: Long): Long {
+        if (firstUs == Long.MIN_VALUE || timeUs < firstUs) firstUs = timeUs
+        return (timeUs - firstUs) / 1000
+    }
+}
+
+private fun transitionEffects(clip: Clip, incoming: Transition, clock: ClipClock): List<Effect> {
+    fun look(timeUs: Long) = lookAt(clock.ms(timeUs), clip.durationMs, incoming, clip.transition)
+    val movement = MatrixTransformation { timeUs ->
+        val now = look(timeUs)
+        Matrix().apply {
+            postScale(now.scale, now.scale)
+            postTranslate(now.shiftX, 0f)
+        }
+    }
+    val colour = RgbMatrix { timeUs, _ ->
+        val now = look(timeUs)
+        val keep = (1f - now.black) * (1f - now.white)
+        // 4x4 colour matrix in column order; the last column adds white.
+        floatArrayOf(
+            keep, 0f, 0f, 0f,
+            0f, keep, 0f, 0f,
+            0f, 0f, keep, 0f,
+            now.white, now.white, now.white, 1f,
+        )
+    }
+    return listOf(movement, colour)
+}
+
+private class TimedText(
+    private val picture: Bitmap,
+    private val layer: TextLayer,
+    private val clipStartMs: Long,
+    private val clock: ClipClock,
+) : BitmapOverlay() {
+    override fun getBitmap(presentationTimeUs: Long): Bitmap = picture
+
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+        val now = textLook(layer, clipStartMs + clock.ms(presentationTimeUs))
+        return OverlaySettings.Builder()
+            .setAlphaScale(now.alpha)
+            .setScale(now.scale, now.scale)
+            .setBackgroundFrameAnchor(0f, now.y)
+            .build()
     }
 }
 

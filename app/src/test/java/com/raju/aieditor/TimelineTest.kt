@@ -3,6 +3,12 @@ package com.raju.aieditor
 import com.raju.aieditor.edit.CanvasRatio
 import com.raju.aieditor.edit.Clip
 import com.raju.aieditor.edit.History
+import com.raju.aieditor.edit.Look
+import com.raju.aieditor.edit.TextAnimation
+import com.raju.aieditor.edit.TextLayer
+import com.raju.aieditor.edit.Transition
+import com.raju.aieditor.edit.lookAt
+import com.raju.aieditor.edit.textLook
 import com.raju.aieditor.edit.Project
 import com.raju.aieditor.edit.duplicate
 import com.raju.aieditor.edit.locate
@@ -69,6 +75,34 @@ class TimelineTest {
         assertEquals(empty, history.undo(full))
         assertEquals(full, history.redo(empty))
         assertNull(history.redo(full))
+    }
+
+    @Test
+    fun splitKeepsTheTransitionAtTheEnd() {
+        val faded = listOf(a.copy(transition = Transition.ZOOM))
+        val result = faded.splitAt(1000)
+        assertEquals(Transition.NONE, result[0].transition)
+        assertEquals(Transition.ZOOM, result[1].transition)
+    }
+
+    @Test
+    fun transitionsOnlyActNearTheEdges() {
+        val middle = lookAt(1000, 2000, Transition.FADE_BLACK, Transition.SLIDE)
+        assertEquals(Look(), middle)
+        assertEquals(1f, lookAt(0, 2000, Transition.FADE_BLACK, Transition.NONE).black, 0.001f)
+        assertEquals(1f, lookAt(2000, 2000, Transition.NONE, Transition.FADE_WHITE).white, 0.001f)
+        assertEquals(1.35f, lookAt(0, 2000, Transition.ZOOM, Transition.NONE).scale, 0.001f)
+        assertEquals(-1.9f, lookAt(2000, 2000, Transition.NONE, Transition.SLIDE).shiftX, 0.001f)
+    }
+
+    @Test
+    fun textShowsOnlyInItsTime() {
+        val layer = TextLayer(1, "hi", 1000, 3000, animation = TextAnimation.FADE)
+        assertEquals(0f, textLook(layer, 999).alpha, 0f)
+        assertEquals(0f, textLook(layer, 3000).alpha, 0f)
+        assertEquals(0.5f, textLook(layer, 1150).alpha, 0.001f)
+        assertEquals(1f, textLook(layer, 2000).alpha, 0f)
+        assertEquals(1f, textLook(layer.copy(animation = TextAnimation.POP), 2000).scale, 0.001f)
     }
 
     @Test

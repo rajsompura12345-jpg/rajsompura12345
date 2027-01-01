@@ -8,11 +8,14 @@ import android.provider.MediaStore
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.raju.aieditor.edit.Transition
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -80,8 +83,38 @@ class EditorUiTest {
         screenshot("2-trim")
         rule.onNodeWithText("Cancel").performClick()
 
+        // Text, typed in Hindi and English.
+        rule.onNodeWithText("Text").performClick()
+        rule.onNodeWithTag("words").performTextInput("नमस्ते Raju")
+        rule.onNodeWithText("Add").performClick()
+        rule.onNodeWithText("Large").performClick()
+        rule.onNodeWithText("Pop").performClick()
+        screenshot("3a-text")
+        rule.onNodeWithText("Save text").performClick()
+        rule.waitUntil(5_000) { vm.project.texts.size == 1 }
+
+        rule.onNodeWithText("Transition").performClick()
+        rule.onNodeWithText("Fade black").performClick()
+        rule.waitUntil(5_000) {
+            vm.project.clips.any { it.transition == Transition.FADE_BLACK }
+        }
+        screenshot("3b-transition")
+        rule.onNodeWithText("Done").performClick()
+
+        rule.runOnUiThread { vm.setMusic(asset("song_long.m4a")) }
+        rule.waitUntil(10_000) { vm.project.music != null }
+        rule.onNodeWithText("Music").performClick()
+        screenshot("3c-music")
+        rule.onNodeWithText("Done").performClick()
+
+        // Playing the preview with text and music must not crash.
+        rule.onNodeWithContentDescription("Play").performClick()
+        Thread.sleep(1500)
+        screenshot("3d-playing")
+        rule.onNodeWithContentDescription("Pause").performClick()
+
         rule.onNodeWithText("Export").performClick()
-        screenshot("3-export-dialog")
+        screenshot("3e-export-dialog")
         rule.onNodeWithText("Start export").performClick()
         rule.waitUntil(300_000) {
             vm.export is ExportState.Done || vm.export is ExportState.Failed

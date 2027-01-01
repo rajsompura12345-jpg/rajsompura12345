@@ -58,3 +58,24 @@ fun loadThumbnail(context: Context, uri: String, atMs: Long): Bitmap? = runCatch
         retriever.release()
     }
 }.getOrNull()
+
+/** Returns null when the file has no sound that can be read. */
+fun readMusic(context: Context, uri: Uri): Music? = runCatching {
+    val retriever = MediaMetadataRetriever()
+    val duration = try {
+        retriever.setDataSource(context, uri)
+        val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+        if (hasAudio) {
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+        } else {
+            null
+        }
+    } finally {
+        retriever.release()
+    }
+    if (duration == null || duration < MIN_CLIP_MS) {
+        null
+    } else {
+        Music(uri = uri.toString(), name = displayName(context, uri), durationMs = duration)
+    }
+}.getOrNull()

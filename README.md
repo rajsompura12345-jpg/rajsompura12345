@@ -1,4 +1,4 @@
-# RAJU AI EDITOR (v0.2.0)
+# RAJU AI EDITOR (v0.3.0)
 
 Personal, free Android video editor. Works fully on the device. No paid API.
 
@@ -7,12 +7,16 @@ Personal, free Android video editor. Works fully on the device. No paid API.
 - Split, trim, copy, delete, reorder; undo and redo
 - Project saved automatically
 - 9:16, 16:9, 1:1, 4:5 with fit or crop
+- Hindi/English text with colour, size, place, timing and animation
+- Background music (repeats or is cut to the video), with volume control
+- Transitions: fade black, flash white, zoom, slide
 - Export to `Movies/RajuAIEditor` in 1080p, or 4K when the device encoder supports it
 - Original videos are only read, never changed or deleted
 
 ## Not built yet
-Multiple tracks, text, transitions, effects, keyframes, masking, tracking, green screen,
-background removal, captions, music sync, media library, reference style, AI editing.
+Video overlay tracks, cross dissolve, speed and glitch effects, keyframes, masking, tracking,
+green screen, background removal, captions, sound effects, beat sync, media library,
+reference style, AI editing.
 
 ## Build (from a phone)
 - Every change on `main` builds an APK and publishes it under **Releases**.
