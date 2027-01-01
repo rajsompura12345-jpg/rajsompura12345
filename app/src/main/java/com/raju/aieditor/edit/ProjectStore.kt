@@ -46,16 +46,47 @@ class ProjectStore(folder: File) {
         }.getOrDefault(Project())
     }
 
-    private fun readText(t: JSONObject) = TextLayer(
-        id = t.getLong("id"),
-        text = t.getString("text"),
-        startMs = t.getLong("start"),
-        endMs = t.getLong("end"),
-        position = TextPosition.valueOf(t.getString("position")),
-        size = TextSize.valueOf(t.getString("size")),
-        color = t.getInt("color"),
-        animation = TextAnimation.valueOf(t.getString("animation")),
-    )
+    private inline fun <reified T : Enum<T>> named(name: String, fallback: T): T =
+        enumValues<T>().firstOrNull { it.name == name } ?: fallback
+
+    private fun readText(t: JSONObject): TextLayer {
+        val layer = TextLayer(
+            id = t.getLong("id"),
+            text = t.getString("text"),
+            startMs = t.getLong("start"),
+            endMs = t.getLong("end"),
+            color = t.getInt("color"),
+        )
+        if (!t.has("style")) return readOldText(t, layer)
+        return layer.copy(
+            x = t.optDouble("x", 0.0).toFloat(),
+            y = t.optDouble("y", 0.0).toFloat(),
+            size = t.optDouble("size", DEFAULT_TEXT_SIZE.toDouble()).toFloat(),
+            rotation = t.optDouble("rotation", 0.0).toFloat(),
+            font = named(t.optString("font"), TextFont.DEFAULT),
+            style = named(t.optString("style"), TextStyle.OUTLINE),
+            effectColor = t.optInt("effectColor", BLACK),
+            animIn = named(t.optString("in"), TextIn.FADE),
+            animOut = named(t.optString("out"), TextOut.FADE),
+            loop = named(t.optString("loop"), TextLoop.NONE),
+        )
+    }
+
+    /** Text saved by version 0.3, which had three places, three sizes and one animation. */
+    private fun readOldText(t: JSONObject, layer: TextLayer): TextLayer {
+        val animation = t.optString("animation", "FADE")
+        return layer.copy(
+            y = named(t.optString("position"), TextPosition.BOTTOM).y,
+            size = when (t.optString("size")) {
+                "SMALL" -> 0.05f
+                "LARGE" -> 0.11f
+                else -> 0.075f
+            },
+            effectColor = contrastOf(layer.color),
+            animIn = named(animation, TextIn.FADE),
+            animOut = if (animation == "NONE") TextOut.NONE else TextOut.FADE,
+        )
+    }
 
     fun save(project: Project) {
         val clips = JSONArray()
@@ -84,10 +115,17 @@ class ProjectStore(folder: File) {
                     .put("text", t.text)
                     .put("start", t.startMs)
                     .put("end", t.endMs)
-                    .put("position", t.position.name)
-                    .put("size", t.size.name)
+                    .put("x", t.x.toDouble())
+                    .put("y", t.y.toDouble())
+                    .put("size", t.size.toDouble())
+                    .put("rotation", t.rotation.toDouble())
+                    .put("font", t.font.name)
+                    .put("style", t.style.name)
                     .put("color", t.color)
-                    .put("animation", t.animation.name)
+                    .put("effectColor", t.effectColor)
+                    .put("in", t.animIn.name)
+                    .put("out", t.animOut.name)
+                    .put("loop", t.loop.name)
             )
         }
         json.put("texts", texts)

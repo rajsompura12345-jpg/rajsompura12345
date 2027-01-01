@@ -4,7 +4,18 @@ import com.raju.aieditor.edit.CanvasRatio
 import com.raju.aieditor.edit.Clip
 import com.raju.aieditor.edit.History
 import com.raju.aieditor.edit.Look
-import com.raju.aieditor.edit.TextAnimation
+import com.raju.aieditor.edit.BLACK
+import com.raju.aieditor.edit.MAX_TEXT_PLACE
+import com.raju.aieditor.edit.MAX_TEXT_SIZE
+import com.raju.aieditor.edit.TEXT_TEMPLATES
+import com.raju.aieditor.edit.TextIn
+import com.raju.aieditor.edit.TextLoop
+import com.raju.aieditor.edit.TextStyle
+import com.raju.aieditor.edit.WHITE
+import com.raju.aieditor.edit.letterEnds
+import com.raju.aieditor.edit.moved
+import com.raju.aieditor.edit.withColor
+import com.raju.aieditor.edit.withStyle
 import com.raju.aieditor.edit.TextLayer
 import com.raju.aieditor.edit.Transition
 import com.raju.aieditor.edit.lookAt
@@ -18,6 +29,7 @@ import com.raju.aieditor.edit.totalMs
 import com.raju.aieditor.edit.trim
 import com.raju.aieditor.edit.without
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -97,12 +109,68 @@ class TimelineTest {
 
     @Test
     fun textShowsOnlyInItsTime() {
-        val layer = TextLayer(1, "hi", 1000, 3000, animation = TextAnimation.FADE)
+        val layer = TextLayer(1, "hi", 1000, 3000)
         assertEquals(0f, textLook(layer, 999).alpha, 0f)
         assertEquals(0f, textLook(layer, 3000).alpha, 0f)
         assertEquals(0.5f, textLook(layer, 1150).alpha, 0.001f)
         assertEquals(1f, textLook(layer, 2000).alpha, 0f)
-        assertEquals(1f, textLook(layer.copy(animation = TextAnimation.POP), 2000).scale, 0.001f)
+        assertEquals(1f, textLook(layer.copy(animIn = TextIn.POP), 2000).scale, 0.001f)
+    }
+
+    @Test
+    fun joinedHindiLettersCountAsOne() {
+        assertEquals(3, letterEnds("नमस्ते").size)
+        assertEquals(2, letterEnds("क्षमा").size)
+        assertEquals(4, letterEnds("Hi \uD83D\uDC4D\uD83C\uDFFD").size)
+        assertEquals(0, letterEnds("").size)
+        assertEquals("नमस्ते".length, letterEnds("नमस्ते").last())
+    }
+
+    @Test
+    fun textAnimationsEndWhereTheTextWasPlaced() {
+        TextIn.entries.forEach { kind ->
+            val layer = TextLayer(1, "Raju", 0, 5000, x = 0.2f, y = 0.1f, animIn = kind)
+            val settled = textLook(layer, 3000)
+            assertEquals("$kind", 0.2f, settled.x, 0.001f)
+            assertEquals("$kind", 0.1f, settled.y, 0.001f)
+            assertEquals("$kind", 1f, settled.scale, 0.001f)
+            assertEquals("$kind", 1f, settled.alpha, 0.001f)
+            assertEquals("$kind", 1f, settled.typed, 0.001f)
+            assertEquals("$kind", 0f, settled.rotation, 0.001f)
+        }
+        val typing = TextLayer(1, "abcdefghij", 0, 5000, animIn = TextIn.TYPEWRITER)
+        assertEquals(0f, textLook(typing, 0).typed, 0.001f)
+        assertEquals(0.5f, textLook(typing, 450).typed, 0.001f)
+        val sliding = TextLayer(1, "a", 0, 5000, x = 0.9f, animIn = TextIn.SLIDE_LEFT)
+        assertEquals("stays inside the frame", 1f, textLook(sliding, 0).x, 0.001f)
+    }
+
+    @Test
+    fun repeatingMovementKeepsMoving() {
+        val swing = TextLayer(1, "a", 0, 5000, loop = TextLoop.SWING)
+        assertEquals(7f, textLook(swing, 1250).rotation, 0.01f)
+        val pulse = TextLayer(1, "a", 0, 5000, loop = TextLoop.PULSE)
+        assertTrue(textLook(pulse, 1167).scale > 1.07f)
+    }
+
+    @Test
+    fun draggingAndPinchingStayWithinLimits() {
+        val layer = TextLayer(1, "a", 0, 1000, x = 0f, y = 0f, size = 0.1f)
+        val far = layer.moved(5f, -5f, 10f, 200f)
+        assertEquals(MAX_TEXT_PLACE, far.x, 0f)
+        assertEquals(-MAX_TEXT_PLACE, far.y, 0f)
+        assertEquals(MAX_TEXT_SIZE, far.size, 0f)
+        assertEquals(-160f, far.rotation, 0.001f)
+        assertEquals(0f, layer.moved(0.1f, 0f, 1f, 0f).rotation, 0f)
+    }
+
+    @Test
+    fun effectNeverHasTheSameColourAsTheLetters() {
+        val black = TextLayer(1, "a", 0, 1000).withColor(BLACK)
+        assertEquals(WHITE, black.effectColor)
+        val neon = TextLayer(1, "a", 0, 1000).withStyle(TextStyle.NEON)
+        assertTrue(neon.effectColor != neon.color && neon.effectColor != BLACK)
+        TEXT_TEMPLATES.forEach { assertTrue(it.label, it.color != it.effectColor) }
     }
 
     @Test

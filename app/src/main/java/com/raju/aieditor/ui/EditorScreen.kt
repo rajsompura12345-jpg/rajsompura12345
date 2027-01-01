@@ -43,6 +43,7 @@ import com.raju.aieditor.edit.Transition
 import com.raju.aieditor.edit.loadThumbnail
 import com.raju.aieditor.edit.locate
 import com.raju.aieditor.edit.startOf
+import com.raju.aieditor.edit.textLook
 import com.raju.aieditor.edit.toMediaItem
 import com.raju.aieditor.edit.totalMs
 import kotlinx.coroutines.Dispatchers
@@ -50,8 +51,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
-
-private const val TEXT_ENTRY_MS = 300L
 
 /** What the lower part of the editor is showing. */
 private enum class OpenPanel { NONE, TRIM, TEXT, MUSIC, TRANSITION }
@@ -77,6 +76,8 @@ fun EditorScreen(vm: EditorViewModel) {
 
     val context = LocalContext.current
     val player = remember { ExoPlayer.Builder(context).build() }
+    // Set while only a part of the video is being played to show a text animation.
+    var previewUntil by remember { mutableStateOf<Long?>(null) }
     var playing by remember { mutableStateOf(false) }
     DisposableEffect(player) { onDispose { player.release() } }
     DisposableEffect(player) {
@@ -108,9 +109,18 @@ fun EditorScreen(vm: EditorViewModel) {
         while (playing) {
             vm.positionMs = (clips.startOf(player.currentMediaItemIndex) + player.currentPosition)
                 .coerceIn(0L, clips.totalMs())
+            previewUntil?.let {
+                if (vm.positionMs >= it) {
+                    previewUntil = null
+                    player.pause()
+                }
+            }
             delay(33)
         }
-        if (player.playbackState == Player.STATE_ENDED) vm.positionMs = clips.totalMs()
+        if (player.playbackState == Player.STATE_ENDED) {
+            previewUntil = null
+            vm.positionMs = clips.totalMs()
+        }
     }
 
     val seek: (Long) -> Unit = { ms ->
@@ -119,6 +129,7 @@ fun EditorScreen(vm: EditorViewModel) {
         clips.locate(ms)?.let { player.seekTo(it.first, it.second) }
     }
     val togglePlay = {
+        previewUntil = null
         if (player.isPlaying) {
             player.pause()
         } else {
@@ -127,6 +138,7 @@ fun EditorScreen(vm: EditorViewModel) {
         }
     }
     val closePanel = {
+        previewUntil = null
         vm.draftText = null
         panel = OpenPanel.NONE
     }
@@ -143,9 +155,16 @@ fun EditorScreen(vm: EditorViewModel) {
             IconButton(onClick = { vm.redo() }, enabled = vm.canRedo) {
                 Icon(Icons.AutoMirrored.Filled.Redo, "Redo")
             }
-            Button(onClick = { player.pause(); chooseExport = true }, enabled = clips.isNotEmpty()) {
-                Text("Export")
-            }
+            Button(
+                onClick = {
+                    // A text that is still open goes into the video too.
+                    vm.draftText?.let { vm.saveText(it) }
+                    closePanel()
+                    player.pause()
+                    chooseExport = true
+                },
+                enabled = clips.isNotEmpty()
+            ) { Text("Export") }
         }
     }
     val transport: @Composable () -> Unit = {
@@ -252,12 +271,19 @@ fun EditorScreen(vm: EditorViewModel) {
                         totalMs = clips.totalMs(),
                         saved = vm.project.texts.any { it.id == layer.id },
                         onChange = { vm.draftText = it },
+                        onPlay = { next ->
+                            previewUntil = next.endMs
+                            seek(next.startMs)
+                            player.play()
+                        },
                         onEditWords = { typing = true },
                         onSave = {
                             vm.saveText(layer)
-                            // Step past the entry animation so the saved text can be seen.
-                            if (vm.positionMs in layer.startMs until layer.startMs + TEXT_ENTRY_MS) {
-                                seek((layer.startMs + TEXT_ENTRY_MS).coerceAtMost(layer.endMs - 1))
+                            // If the text cannot be seen fully here, go where it can.
+                            val now = textLook(layer, vm.positionMs)
+                            if (now.alpha < 1f || now.typed < 1f) {
+                                player.pause()
+                                seek((layer.startMs + layer.endMs) / 2)
                             }
                             closePanel()
                         },

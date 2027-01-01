@@ -1,26 +1,37 @@
 package com.raju.aieditor
 
+import android.content.ContentValues
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.raju.aieditor.edit.CanvasRatio
 import com.raju.aieditor.edit.Clip
 import com.raju.aieditor.edit.Music
-import com.raju.aieditor.edit.TextAnimation
 import com.raju.aieditor.edit.TextLayer
-import com.raju.aieditor.edit.TextPosition
-import com.raju.aieditor.edit.TextSize
+import com.raju.aieditor.edit.TEXT_TEMPLATES
+import com.raju.aieditor.edit.TextFont
+import com.raju.aieditor.edit.TextIn
+import com.raju.aieditor.edit.TextLoop
+import com.raju.aieditor.edit.TextOut
+import com.raju.aieditor.edit.TextStyle
+import com.raju.aieditor.edit.renderText
+import com.raju.aieditor.edit.using
+import com.raju.aieditor.edit.withStyle
 import com.raju.aieditor.edit.Transition
 import com.raju.aieditor.edit.Project
 import com.raju.aieditor.edit.ProjectStore
 import com.raju.aieditor.edit.VideoExporter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -143,10 +154,8 @@ class ExportTest {
         val project = Project(
             clips = listOf(grey(1, Transition.FADE_BLACK), grey(2, Transition.FADE_WHITE)),
             texts = listOf(
-                TextLayer(1, "RAJU", 0, 1500, TextPosition.BOTTOM, TextSize.LARGE,
-                    animation = TextAnimation.NONE),
-                TextLayer(2, "नमस्ते", 2500, 3500, TextPosition.TOP, TextSize.LARGE,
-                    animation = TextAnimation.NONE),
+                still(1, "RAJU", 0, 1500, y = -0.65f),
+                still(2, "नमस्ते", 2500, 3500, y = 0.65f),
             ),
         )
         val output = export(project)
@@ -163,6 +172,169 @@ class ExportTest {
         val second = frameAt(output, 3000)
         assertTrue("second text at the top", white(second, 0.05f, 0.3f) > 100)
         assertTrue("first text has gone", white(second, 0.7f, 0.95f) < 10)
+    }
+
+    private fun still(id: Long, words: String, from: Long, to: Long, y: Float) = TextLayer(
+        id, words, from, to, y = y, size = 0.11f, animIn = TextIn.NONE, animOut = TextOut.NONE
+    )
+
+    private val app get() = instrumentation.targetContext
+
+    private fun ink(picture: Bitmap): Int {
+        var count = 0
+        for (y in 0 until picture.height) {
+            for (x in 0 until picture.width) if (Color.alpha(picture.getPixel(x, y)) > 40) count++
+        }
+        return count
+    }
+
+    private fun allDifferent(names: List<String>, pictures: List<Bitmap>) {
+        for (i in pictures.indices) {
+            for (j in i + 1 until pictures.size) {
+                assertFalse("${names[i]} looks like ${names[j]}", pictures[i].sameAs(pictures[j]))
+            }
+        }
+    }
+
+    @Test
+    fun everyFontAndStyleDrawsDifferently() {
+        val base = TextLayer(1, "नमस्ते", 0, 1000, size = 0.12f)
+        allDifferent(
+            TextFont.entries.map { it.name },
+            TextFont.entries.map { renderText(app, base.copy(font = it), 720) }
+        )
+        val red = base.copy(effectColor = Color.RED)
+        allDifferent(
+            TextStyle.entries.map { it.name },
+            TextStyle.entries.map { renderText(app, red.withStyle(it), 720) }
+        )
+    }
+
+    @Test
+    fun typingShowsLettersWithoutMovingThem() {
+        val layer = TextLayer(1, "नमस्ते Raju", 0, 1000, size = 0.12f, style = TextStyle.PLAIN)
+        val none = renderText(app, layer, 720, letters = 0)
+        val some = renderText(app, layer, 720, letters = 2)
+        val all = renderText(app, layer, 720)
+        assertEquals(0, ink(none))
+        assertTrue("two letters", ink(some) > 0 && ink(some) < ink(all) / 2)
+        assertEquals(all.width, some.width)
+        assertEquals(all.height, some.height)
+        val turned = renderText(app, layer.copy(rotation = 90f), 720)
+        assertTrue("turned text is tall", turned.height > turned.width)
+    }
+
+    /** Points of one colour inside a part of the picture, given as fractions. */
+    private fun count(
+        frame: Bitmap, left: Float, top: Float, right: Float, bottom: Float, match: (Int) -> Boolean,
+    ): Int {
+        var found = 0
+        for (y in (frame.height * top).toInt() until (frame.height * bottom).toInt() step 3) {
+            for (x in (frame.width * left).toInt() until (frame.width * right).toInt() step 3) {
+                if (match(frame.getPixel(x, y))) found++
+            }
+        }
+        return found
+    }
+
+    @Test
+    fun styledTextIsExportedWhereItWasPut() {
+        val boxed = TextLayer(
+            1, "RAJU", 0, 2000, x = 0.4f, y = 0.5f, size = 0.08f, style = TextStyle.BOX,
+            effectColor = Color.RED, animIn = TextIn.NONE, animOut = TextOut.NONE
+        )
+        val typed = TextLayer(
+            2, "नमस्ते दोस्तों", 0, 2000, y = -0.5f, size = 0.1f, font = TextFont.KALAM,
+            style = TextStyle.PLAIN, animIn = TextIn.TYPEWRITER, animOut = TextOut.NONE
+        )
+        val output = export(Project(clips = listOf(grey(1)), texts = listOf(boxed, typed)))
+        check(output, 1080, 1920, 2000)
+        val frame = frameAt(output, 1500)
+        val red = { p: Int -> Color.red(p) > 180 && Color.green(p) < 90 && Color.blue(p) < 90 }
+        val bright = { p: Int -> Color.red(p) > 220 && Color.green(p) > 220 && Color.blue(p) > 220 }
+        assertTrue("red box top right", count(frame, 0.55f, 0.2f, 0.85f, 0.3f, red) > 200)
+        assertEquals("no box on the left", 0, count(frame, 0f, 0.2f, 0.4f, 0.3f, red))
+        val late = count(frame, 0f, 0.65f, 1f, 0.85f, bright)
+        val early = count(frameAt(output, 100), 0f, 0.65f, 1f, 0.85f, bright)
+        assertTrue("typed later: $early then $late", late > 100 && early < late * 2 / 3)
+    }
+
+    @Test
+    fun movingTextExports() {
+        val texts = listOf(
+            TextLayer(
+                1, "Spin", 0, 2000, y = 0f, size = 0.15f, style = TextStyle.NEON,
+                effectColor = Color.MAGENTA, animIn = TextIn.SPIN, animOut = TextOut.GROW,
+                loop = TextLoop.SWING
+            ),
+            TextLayer(
+                2, "उछलो", 0, 2000, y = -0.6f, size = 0.12f, rotation = -20f,
+                animIn = TextIn.BOUNCE, animOut = TextOut.SHRINK, loop = TextLoop.SHAKE
+            ),
+        )
+        val output = export(Project(clips = listOf(grey(1)), texts = texts))
+        check(output, 1080, 1920, 2000)
+        val bright = { p: Int -> Color.red(p) > 220 && Color.green(p) > 220 && Color.blue(p) > 220 }
+        assertTrue(count(frameAt(output, 1000), 0f, 0.4f, 1f, 0.6f, bright) > 100)
+    }
+
+    @Test
+    fun textFromTheLastVersionKeepsItsLook() {
+        val folder = File(context.cacheDir, "old_text").apply { mkdirs() }
+        File(folder, "project.json").writeText(
+            """{"ratio":"PORTRAIT","fill":false,"clips":[],"texts":[{"id":1,"text":"hi",""" +
+                """"start":0,"end":900,"position":"TOP","size":"LARGE","color":-16777216,""" +
+                """"animation":"NONE"}]}"""
+        )
+        val text = ProjectStore(folder).load().texts.single()
+        assertEquals(0.65f, text.y, 0f)
+        assertEquals(0.11f, text.size, 0f)
+        assertEquals(TextStyle.OUTLINE, text.style)
+        assertEquals(Color.WHITE, text.effectColor)
+        assertEquals(TextIn.NONE, text.animIn)
+        assertEquals(TextOut.NONE, text.animOut)
+    }
+
+    /** One picture with every ready-made look, font and style, to check them by eye. */
+    @Test
+    fun pictureOfAllTextLooks() {
+        val words = TextLayer(1, "नमस्ते Raju", 0, 1000, size = 0.11f)
+        val looks = TEXT_TEMPLATES.map { "T: ${it.label}" to words.using(it) } +
+            TextFont.entries.map { "F: ${it.label}" to words.copy(font = it) } +
+            TextStyle.entries.map {
+                "S: ${it.label}" to words.copy(effectColor = Color.RED).withStyle(it)
+            }
+        val cell = 360
+        val row = 96
+        val sheet = Bitmap.createBitmap(
+            cell * 2, row * ((looks.size + 1) / 2), Bitmap.Config.ARGB_8888
+        )
+        val canvas = Canvas(sheet)
+        canvas.drawColor(Color.rgb(96, 96, 112))
+        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.LTGRAY
+            textSize = 16f
+        }
+        looks.forEachIndexed { index, (name, layer) ->
+            val left = (index % 2) * cell
+            val top = (index / 2) * row
+            val picture = renderText(app, layer, cell)
+            canvas.drawBitmap(
+                picture, left + (cell - picture.width) / 2f, top + (row - picture.height) / 2f, null
+            )
+            canvas.drawText(name, left + 6f, top + 18f, label)
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "7-looks.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RajuShots")
+        }
+        val uri = app.contentResolver.insert(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
+        )!!
+        app.contentResolver.openOutputStream(uri)!!.use {
+            sheet.compress(Bitmap.CompressFormat.JPEG, 75, it)
+        }
     }
 
     @Test
@@ -289,7 +461,14 @@ class ExportTest {
             clips = listOf(Clip(7, "content://x", "name", 5000, 100, 900, Transition.SLIDE)),
             ratio = CanvasRatio.FEED,
             fill = true,
-            texts = listOf(TextLayer(2, "नमस्ते", 0, 500, TextPosition.TOP, TextSize.SMALL, -256)),
+            texts = listOf(
+                TextLayer(
+                    2, "नमस्ते", 0, 500, x = -0.25f, y = 0.5f, size = 0.2f, rotation = 15f,
+                    font = TextFont.MODAK, style = TextStyle.GRADIENT, color = -256,
+                    effectColor = -65536, animIn = TextIn.SPIN, animOut = TextOut.DROP,
+                    loop = TextLoop.BLINK
+                )
+            ),
             music = Music("content://song", "song", 9000, 250, 0.5f),
             videoVolume = 0.25f,
         )

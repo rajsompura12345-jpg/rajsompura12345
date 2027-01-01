@@ -31,6 +31,8 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.google.common.collect.ImmutableList
 import java.io.File
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 const val GALLERY_FOLDER = "Movies/RajuAIEditor"
 
@@ -54,9 +56,6 @@ class VideoExporter(private val context: Context) {
         val music = project.music?.takeIf { it.volume > 0f }
         // Sound only needs processing when its loudness changes or it is mixed with music.
         val changeSound = music != null || project.videoVolume < 1f
-        // Each text is drawn once and shared by all the clips it appears on.
-        val pictures = project.texts.associateWith { renderText(it, width) }
-
         val items = project.clips.mapIndexed { index, clip ->
             val clipStart = project.clips.startOf(index)
             val clock = ClipClock()
@@ -72,9 +71,12 @@ class VideoExporter(private val context: Context) {
             }
             if (visible.isNotEmpty()) {
                 val overlays: List<TextureOverlay> = visible.map {
-                    TimedText(pictures.getValue(it), it, clipStart, clock)
+                    TimedText(context, it, width, clipStart, clock)
                 }
-                video += OverlayEffect(ImmutableList.copyOf(overlays))
+                // One effect can only hold a limited number of overlays.
+                overlays.chunked(8).forEach { group ->
+                    video += OverlayEffect(ImmutableList.copyOf(group))
+                }
             }
             val audio = if (changeSound) audioProcessors(project.videoVolume) else emptyList()
             EditedMediaItem.Builder(clip.toMediaItem())
@@ -191,19 +193,35 @@ private fun transitionEffects(clip: Clip, incoming: Transition, clock: ClipClock
 }
 
 private class TimedText(
-    private val picture: Bitmap,
+    private val context: Context,
     private val layer: TextLayer,
+    private val videoWidth: Int,
     private val clipStartMs: Long,
     private val clock: ClipClock,
 ) : BitmapOverlay() {
-    override fun getBitmap(presentationTimeUs: Long): Bitmap = picture
+    private val letters = letterEnds(layer.text).size
+    private var picture: Bitmap? = null
+    private var drawn: Pair<Int, Int>? = null
+
+    private fun look(timeUs: Long) = textLook(layer, clipStartMs + clock.ms(timeUs))
+
+    /** Drawn again only when typing or turning has changed the picture. */
+    override fun getBitmap(presentationTimeUs: Long): Bitmap {
+        val now = look(presentationTimeUs)
+        val wanted = ceil(now.typed * letters).toInt() to now.rotation.roundToInt()
+        picture?.let { if (drawn == wanted) return it }
+        return renderText(context, layer, videoWidth, wanted.first, wanted.second.toFloat()).also {
+            picture = it
+            drawn = wanted
+        }
+    }
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
-        val now = textLook(layer, clipStartMs + clock.ms(presentationTimeUs))
+        val now = look(presentationTimeUs)
         return OverlaySettings.Builder()
             .setAlphaScale(now.alpha)
             .setScale(now.scale, now.scale)
-            .setBackgroundFrameAnchor(0f, now.y)
+            .setBackgroundFrameAnchor(now.x, now.y)
             .build()
     }
 }

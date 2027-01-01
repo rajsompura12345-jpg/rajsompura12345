@@ -25,7 +25,8 @@ private val working = listOf(
     "Undo and redo",
     "Project is saved automatically",
     "9:16, 16:9, 1:1 and 4:5, fit or crop",
-    "Text in Hindi or English with colour, size, place and animation",
+    "Text in Hindi or English: 10 templates, 10 fonts, 9 styles and colours",
+    "Text animations (in, out, repeating); drag, pinch and turn text on the video",
     "Background music with volume; video sound can be lowered or muted",
     "Transitions: fade black, flash white, zoom, slide",
     "Export to the gallery in 1080p, or 4K if the device can",
@@ -33,6 +34,7 @@ private val working = listOf(
 
 private val notBuilt = listOf(
     "Video or photo overlay tracks",
+    "Stickers, curved text and text-to-speech",
     "Cross dissolve (two clips blending into each other)",
     "Motion blur, speed ramp, shake, glitch",
     "Keyframes, masking and tracking",
@@ -54,6 +56,12 @@ fun FeaturesScreen() {
         items(working) { FeatureRow(it, true) }
         item { Text("Not built yet", color = Color.White, style = MaterialTheme.typography.titleMedium) }
         items(notBuilt) { FeatureRow(it, false) }
+        item {
+            Text(
+                "Text fonts are from Google Fonts (SIL Open Font License).",
+                color = Color.Gray, style = MaterialTheme.typography.bodySmall
+            )
+        }
     }
 }
 

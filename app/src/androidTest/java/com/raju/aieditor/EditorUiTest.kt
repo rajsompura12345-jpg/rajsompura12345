@@ -8,13 +8,20 @@ import android.provider.MediaStore
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.raju.aieditor.edit.TextFont
+import com.raju.aieditor.edit.TextIn
+import com.raju.aieditor.edit.TextStyle
 import com.raju.aieditor.edit.Transition
 import com.raju.aieditor.edit.totalMs
 import org.junit.Assert.assertTrue
@@ -88,35 +95,68 @@ class EditorUiTest {
         rule.onNodeWithText("Text").performClick()
         rule.onNodeWithTag("words").performTextInput("नमस्ते Raju")
         rule.onNodeWithText("Add").performClick()
-        rule.onNodeWithText("Large").performClick()
-        rule.onNodeWithText("Pop").performClick()
-        screenshot("3a-text")
+        screenshot("3a-templates")
+        fun draft() = vm.draftText!!
+        fun tap(tag: String) = rule.onNodeWithTag(tag).performScrollTo().performClick()
+        // Picking an animated look plays that part of the video and then stops.
+        tap("template-Neon")
+        rule.waitUntil(30_000) { vm.positionMs >= draft().endMs }
+
+        tap("tab-FONT")
+        screenshot("3b-font")
+        tap("font-KALAM")
+        tap("tab-STYLE")
+        screenshot("3c-style")
+        tap("style-BOX")
+        tap("tab-COLOUR")
+        rule.onNodeWithContentDescription("Effect colour Red").performScrollTo().performClick()
+        screenshot("3d-colour")
+        tap("tab-ANIMATION")
+        tap("in-TYPEWRITER")
+        screenshot("3e-animation")
+        rule.waitUntil(30_000) { vm.positionMs >= draft().endMs }
+
+        tap("tab-PLACE")
+        rule.onNodeWithText("Middle").performScrollTo().performClick()
+        // A finger drag on the video moves the text.
+        rule.onNodeWithTag("text-gestures").performTouchInput {
+            swipe(center, center + Offset(width * 0.25f, height * 0.15f), 400)
+        }
+        rule.waitUntil(5_000) { draft().x > 0.05f && draft().y < -0.05f }
+        screenshot("3f-place")
+        tap("tab-TIME")
         rule.onNodeWithText("Save text").performClick()
         rule.waitUntil(5_000) { vm.project.texts.size == 1 }
+        val saved = vm.project.texts.single()
+        assertTrue(
+            "saved text: $saved",
+            saved.font == TextFont.KALAM && saved.style == TextStyle.BOX &&
+                saved.animIn == TextIn.TYPEWRITER && saved.x > 0.05f
+        )
 
         rule.onNodeWithText("Transition").performClick()
         rule.onNodeWithText("Fade black").performClick()
         rule.waitUntil(5_000) {
             vm.project.clips.any { it.transition == Transition.FADE_BLACK }
         }
-        screenshot("3b-transition")
+        screenshot("3g-transition")
         rule.onNodeWithText("Done").performClick()
 
         rule.runOnUiThread { vm.setMusic(asset("song_long.m4a")) }
         rule.waitUntil(10_000) { vm.project.music != null }
         rule.onNodeWithText("Music").performClick()
-        screenshot("3c-music")
+        screenshot("3h-music")
         rule.onNodeWithText("Done").performClick()
 
         // Playing the preview with text and music must not crash.
         rule.onNodeWithContentDescription("Play").performClick()
         Thread.sleep(1500)
-        screenshot("3d-playing")
+        screenshot("3i-playing")
         // The screen is never idle while playing, so wait for playback to reach the end.
         rule.waitUntil(30_000) { vm.positionMs >= vm.project.clips.totalMs() }
 
         rule.onNodeWithText("Export").performClick()
-        screenshot("3e-export-dialog")
+        screenshot("3j-export-dialog")
         rule.onNodeWithText("Start export").performClick()
         rule.waitUntil(300_000) {
             vm.export is ExportState.Done || vm.export is ExportState.Failed
