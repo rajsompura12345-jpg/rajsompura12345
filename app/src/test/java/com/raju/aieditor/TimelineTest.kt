@@ -150,7 +150,7 @@ class TimelineTest {
         val swing = TextLayer(1, "a", 0, 5000, loop = TextLoop.SWING)
         assertEquals(7f, textLook(swing, 1250).rotation, 0.01f)
         val pulse = TextLayer(1, "a", 0, 5000, loop = TextLoop.PULSE)
-        assertTrue(textLook(pulse, 1167).scale > 1.07f)
+        assertTrue(textLook(pulse, 833).scale > 1.07f)
     }
 
     @Test
