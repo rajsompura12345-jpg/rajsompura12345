@@ -1,6 +1,5 @@
 package com.raju.aieditor.ui
 
-import android.view.LayoutInflater
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -24,24 +23,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import com.raju.aieditor.EditorViewModel
-import com.raju.aieditor.R
 import com.raju.aieditor.edit.CanvasRatio
 import com.raju.aieditor.edit.Clip
+import com.raju.aieditor.edit.TextLayer
+import com.raju.aieditor.edit.Transition
 import com.raju.aieditor.edit.loadThumbnail
 import com.raju.aieditor.edit.locate
 import com.raju.aieditor.edit.startOf
@@ -51,6 +49,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.abs
+
+/** What the lower part of the editor is showing. */
+private enum class OpenPanel { NONE, TRIM, TEXT, MUSIC, TRANSITION }
 
 @Composable
 fun EditorScreen(vm: EditorViewModel) {
@@ -59,8 +61,17 @@ fun EditorScreen(vm: EditorViewModel) {
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris -> vm.addVideos(uris) }
     val addVideos = { picker.launch(arrayOf("video/*")) }
-    var trimId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val songPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) vm.setMusic(uri) }
+    val chooseSong = { songPicker.launch(arrayOf("audio/*")) }
+
+    var panel by rememberSaveable { mutableStateOf(OpenPanel.NONE) }
+    var panelClipId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var typing by rememberSaveable { mutableStateOf(false) }
     var chooseExport by rememberSaveable { mutableStateOf(false) }
+    // An unsaved text must not stay on the preview once its panel is gone.
+    LaunchedEffect(panel) { if (panel != OpenPanel.TEXT) vm.draftText = null }
 
     val context = LocalContext.current
     val player = remember { ExoPlayer.Builder(context).build() }
@@ -76,9 +87,12 @@ fun EditorScreen(vm: EditorViewModel) {
         onDispose { player.removeListener(listener) }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
+    PreviewMusic(vm, playing)
+    LaunchedEffect(player, vm.project.videoVolume) { player.volume = vm.project.videoVolume }
 
-    // Rebuild the preview playlist whenever the timeline changes.
-    LaunchedEffect(player, clips) {
+    // Rebuild the preview playlist only when the video pieces change.
+    val pieces = clips.map { Triple(it.uri, it.startMs, it.endMs) }
+    LaunchedEffect(player, pieces) {
         player.pause()
         val spot = clips.locate(vm.positionMs)
         if (spot == null) {
@@ -88,11 +102,11 @@ fun EditorScreen(vm: EditorViewModel) {
             player.prepare()
         }
     }
-    LaunchedEffect(playing, clips) {
+    LaunchedEffect(playing, pieces) {
         while (playing) {
             vm.positionMs = (clips.startOf(player.currentMediaItemIndex) + player.currentPosition)
                 .coerceIn(0L, clips.totalMs())
-            delay(50)
+            delay(33)
         }
         if (player.playbackState == Player.STATE_ENDED) vm.positionMs = clips.totalMs()
     }
@@ -109,6 +123,10 @@ fun EditorScreen(vm: EditorViewModel) {
             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0, 0L)
             player.play()
         }
+    }
+    val closePanel = {
+        vm.draftText = null
+        panel = OpenPanel.NONE
     }
 
     val topBar: @Composable () -> Unit = {
@@ -152,54 +170,128 @@ fun EditorScreen(vm: EditorViewModel) {
         }
     }
     val controls: @Composable () -> Unit = {
-        TimelineStrip(vm, onPick = { index ->
-            seek(clips.startOf(index))
-            vm.selectedId = clips[index].id
-        }, onAdd = addVideos)
-
-        val active = vm.activeClip
-        val trimming = clips.firstOrNull { it.id == trimId }
-        if (trimming != null) {
-            TrimPanel(
-                trimming,
-                onApply = { start, end -> vm.trim(trimming.id, start, end); trimId = null },
-                onCancel = { trimId = null }
-            )
-        } else {
-            Row(Modifier.fillMaxWidth()) {
-                val has = active != null
-                ToolButton(Icons.Default.ContentCut, "Split", has) { vm.split() }
-                ToolButton(Icons.Default.Straighten, "Trim", has) {
-                    player.pause()
-                    trimId = active?.id
-                }
-                ToolButton(Icons.Default.ContentCopy, "Copy", has) { vm.duplicateActive() }
-                ToolButton(Icons.Default.Delete, "Delete", has) { vm.deleteActive() }
-                ToolButton(Icons.AutoMirrored.Filled.ArrowBack, "Left", has) { vm.moveActive(-1) }
-                ToolButton(Icons.AutoMirrored.Filled.ArrowForward, "Right", has) { vm.moveActive(1) }
-            }
+        val draft = vm.draftText
+        val panelClip = clips.firstOrNull { it.id == panelClipId }
+        // A panel whose subject has gone (for example after undo) falls back to the tools.
+        val shown = when {
+            clips.isEmpty() -> OpenPanel.NONE
+            panel == OpenPanel.TEXT && draft == null -> OpenPanel.NONE
+            (panel == OpenPanel.TRIM || panel == OpenPanel.TRANSITION) && panelClip == null ->
+                OpenPanel.NONE
+            else -> panel
         }
 
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            CanvasRatio.entries.forEach { ratio ->
-                FilterChip(
-                    selected = vm.project.ratio == ratio,
-                    onClick = { vm.setRatio(ratio) },
-                    label = { Text(ratio.label) }
+        if (shown != OpenPanel.TEXT) {
+            TimelineStrip(vm, onPick = { index ->
+                seek(clips.startOf(index))
+                vm.selectedId = clips[index].id
+                if (panel == OpenPanel.TRANSITION || panel == OpenPanel.TRIM) {
+                    panelClipId = clips[index].id
+                }
+            }, onAdd = addVideos)
+        }
+
+        when (shown) {
+            OpenPanel.NONE -> {
+                Layers(
+                    vm,
+                    onText = { layer ->
+                        player.pause()
+                        seek(layer.startMs)
+                        vm.draftText = layer
+                        panel = OpenPanel.TEXT
+                    },
+                    onMusic = { panel = OpenPanel.MUSIC }
+                )
+                val active = vm.activeClip
+                val has = active != null
+                Row(Modifier.fillMaxWidth()) {
+                    ToolButton(Icons.Default.ContentCut, "Split", has) { vm.split() }
+                    ToolButton(Icons.Default.Straighten, "Trim", has) {
+                        player.pause()
+                        panelClipId = active?.id
+                        panel = OpenPanel.TRIM
+                    }
+                    ToolButton(Icons.Default.ContentCopy, "Copy", has) { vm.duplicateActive() }
+                    ToolButton(Icons.Default.Delete, "Delete", has) { vm.deleteActive() }
+                    ToolButton(Icons.AutoMirrored.Filled.ArrowBack, "Left", has) { vm.moveActive(-1) }
+                    ToolButton(Icons.AutoMirrored.Filled.ArrowForward, "Right", has) { vm.moveActive(1) }
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    ToolButton(Icons.Default.Title, "Text", has) {
+                        player.pause()
+                        vm.draftText = null
+                        typing = true
+                    }
+                    ToolButton(Icons.Default.MusicNote, "Music", has) {
+                        panel = OpenPanel.MUSIC
+                        if (vm.project.music == null) chooseSong()
+                    }
+                    ToolButton(Icons.Default.SwapHoriz, "Transition", has) {
+                        panelClipId = active?.id
+                        panel = OpenPanel.TRANSITION
+                    }
+                }
+                ShapeRow(vm)
+            }
+
+            OpenPanel.TRIM -> panelClip?.let { item ->
+                TrimPanel(
+                    item,
+                    onApply = { start, end -> vm.trim(item.id, start, end); closePanel() },
+                    onCancel = closePanel
                 )
             }
-            FilterChip(
-                selected = vm.project.fill,
-                onClick = { vm.setFill(!vm.project.fill) },
-                label = { Text("Fill (crop)") }
-            )
+
+            OpenPanel.TEXT -> draft?.let { layer ->
+                Column(Modifier.heightIn(max = 290.dp).verticalScroll(rememberScrollState())) {
+                    TextPanel(
+                        layer,
+                        totalMs = clips.totalMs(),
+                        saved = vm.project.texts.any { it.id == layer.id },
+                        onChange = { vm.draftText = it },
+                        onEditWords = { typing = true },
+                        onSave = { vm.saveText(layer); closePanel() },
+                        onDelete = { vm.deleteText(layer.id); closePanel() },
+                        onCancel = closePanel
+                    )
+                }
+            }
+
+            OpenPanel.MUSIC -> Column(
+                Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())
+            ) {
+                MusicPanel(
+                    vm.project.music,
+                    vm.project.videoVolume,
+                    onVideoVolume = { vm.setVideoVolume(it) },
+                    onMusicVolume = { vm.setMusicVolume(it) },
+                    onMusicStart = { vm.setMusicStart(it) },
+                    onChoose = chooseSong,
+                    onRemove = { vm.removeMusic() },
+                    onDone = closePanel
+                )
+            }
+
+            OpenPanel.TRANSITION -> panelClip?.let { item ->
+                val index = clips.indexOf(item)
+                TransitionPanel(
+                    item.transition,
+                    isLast = index == clips.lastIndex,
+                    onPick = { vm.setTransition(item.id, it) },
+                    onEverywhere = { vm.setTransitionEverywhere(item.transition) },
+                    onPreview = {
+                        val end = clips.startOf(index) + item.durationMs
+                        seek((end - 800L).coerceAtLeast(0L))
+                        player.play()
+                    },
+                    onDone = closePanel
+                )
+            }
         }
     }
     val preview: @Composable (Modifier) -> Unit = { modifier ->
-        Preview(vm, player, addVideos, modifier)
+        Preview(vm, player, playing, addVideos, modifier)
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
@@ -212,7 +304,7 @@ fun EditorScreen(vm: EditorViewModel) {
                     transport()
                 }
                 Column(
-                    Modifier.width(360.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    Modifier.width(380.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) { controls() }
             }
@@ -226,41 +318,117 @@ fun EditorScreen(vm: EditorViewModel) {
         }
     }
 
+    if (typing) {
+        WordsDialog(
+            start = vm.draftText?.text ?: "",
+            onDone = { words ->
+                val current = vm.draftText
+                vm.draftText = current?.copy(text = words) ?: vm.newText(words)
+                typing = false
+                panel = OpenPanel.TEXT
+            },
+            onCancel = { typing = false }
+        )
+    }
     ExportDialogs(vm, chooseExport) { chooseExport = false }
 }
 
+/** Plays the background song along with the preview. */
 @Composable
-private fun Preview(vm: EditorViewModel, player: ExoPlayer, onAdd: () -> Unit, modifier: Modifier) {
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.aspectRatio(vm.project.ratio.value).background(Color.Black).clipToBounds(),
-            contentAlignment = Alignment.Center
-        ) {
-            if (vm.project.clips.isEmpty()) {
-                Button(onClick = onAdd) {
-                    Icon(Icons.Default.Add, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add videos")
-                }
-            } else {
-                AndroidView(
-                    factory = { ctx ->
-                        val view = LayoutInflater.from(ctx)
-                            .inflate(R.layout.preview_player, null) as PlayerView
-                        view.player = player
-                        view
-                    },
-                    update = {
-                        it.player = player
-                        it.resizeMode = if (vm.project.fill) {
-                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        } else {
-                            AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+private fun PreviewMusic(vm: EditorViewModel, playing: Boolean) {
+    val context = LocalContext.current
+    val songPlayer = remember { ExoPlayer.Builder(context).build() }
+    DisposableEffect(songPlayer) { onDispose { songPlayer.release() } }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { songPlayer.pause() }
+
+    val music = vm.project.music
+    LaunchedEffect(songPlayer, music?.uri, music?.startMs) {
+        if (music == null) {
+            songPlayer.clearMediaItems()
+        } else {
+            songPlayer.setMediaItem(
+                MediaItem.Builder()
+                    .setUri(music.uri)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(music.startMs)
+                            .build()
+                    )
+                    .build()
+            )
+            songPlayer.repeatMode = Player.REPEAT_MODE_ONE
+            songPlayer.prepare()
+        }
+    }
+    LaunchedEffect(songPlayer, music?.volume) { songPlayer.volume = music?.volume ?: 0f }
+    LaunchedEffect(playing, music?.uri, music?.startMs) {
+        if (!playing || music == null) {
+            songPlayer.pause()
+        } else {
+            val length = (music.durationMs - music.startMs).coerceAtLeast(1L)
+            songPlayer.seekTo(vm.positionMs % length)
+            songPlayer.play()
+            while (true) {
+                delay(500)
+                val expected = vm.positionMs % length
+                if (abs(songPlayer.currentPosition - expected) > 300) songPlayer.seekTo(expected)
             }
+        }
+    }
+}
+
+@Composable
+private fun ShapeRow(vm: EditorViewModel) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        CanvasRatio.entries.forEach { ratio ->
+            FilterChip(
+                selected = vm.project.ratio == ratio,
+                onClick = { vm.setRatio(ratio) },
+                label = { Text(ratio.label) }
+            )
+        }
+        FilterChip(
+            selected = vm.project.fill,
+            onClick = { vm.setFill(!vm.project.fill) },
+            label = { Text("Fill (crop)") }
+        )
+    }
+}
+
+/** The text and music "tracks": one chip for each thing on top of the video. */
+@Composable
+private fun Layers(vm: EditorViewModel, onText: (TextLayer) -> Unit, onMusic: () -> Unit) {
+    val texts = vm.project.texts
+    val music = vm.project.music
+    if (texts.isEmpty() && music == null) return
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (music != null) {
+            AssistChip(
+                onClick = onMusic,
+                label = {
+                    Text(
+                        "♪ ${music.name}", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 140.dp)
+                    )
+                }
+            )
+        }
+        texts.forEach { layer ->
+            AssistChip(
+                onClick = { onText(layer) },
+                label = {
+                    Text(
+                        "T: ${layer.text}  ${formatTime(layer.startMs)}", maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp)
+                    )
+                }
+            )
         }
     }
 }
@@ -312,12 +480,20 @@ private fun ClipBlock(item: Clip, selected: Boolean, onClick: () -> Unit) {
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
             )
         }
+        val tag = Modifier.padding(3.dp)
+            .background(Color(0xAA000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)
         Text(
             formatTime(item.durationMs), color = Color.White,
             style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.align(Alignment.BottomStart).padding(3.dp)
-                .background(Color(0xAA000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)
+            modifier = Modifier.align(Alignment.BottomStart).then(tag)
         )
+        if (item.transition != Transition.NONE) {
+            Text(
+                "⇄ ${item.transition.label}", color = Accent, maxLines = 1,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.align(Alignment.TopEnd).then(tag)
+            )
+        }
     }
 }
 
@@ -326,36 +502,11 @@ private fun RowScope.ToolButton(icon: ImageVector, label: String, enabled: Boole
     val tint = if (enabled) Color.White else Color.DarkGray
     Column(
         Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, onClick = onClick).padding(vertical = 6.dp),
+            .clickable(enabled = enabled, onClick = onClick).padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(icon, null, tint = tint)
         Text(label, color = tint, style = MaterialTheme.typography.labelSmall)
-    }
-}
-
-@Composable
-private fun TrimPanel(item: Clip, onApply: (Long, Long) -> Unit, onCancel: () -> Unit) {
-    var range by remember(item.id, item.startMs, item.endMs) {
-        mutableStateOf(item.startMs.toFloat()..item.endMs.toFloat())
-    }
-    Column {
-        Text(
-            "Keep ${formatTime(range.start.toLong())} to ${formatTime(range.endInclusive.toLong())}" +
-                " of ${formatTime(item.sourceDurationMs)}",
-            color = Color.LightGray, style = MaterialTheme.typography.labelMedium
-        )
-        RangeSlider(
-            value = range,
-            onValueChange = { range = it },
-            valueRange = 0f..item.sourceDurationMs.toFloat()
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onApply(range.start.toLong(), range.endInclusive.toLong()) }) {
-                Text("Apply trim")
-            }
-            OutlinedButton(onClick = onCancel) { Text("Cancel") }
-        }
     }
 }
 
