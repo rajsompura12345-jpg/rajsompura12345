@@ -1,6 +1,7 @@
 package com.raju.aieditor
 
 import android.content.ContentValues
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.MediaStore
@@ -87,6 +88,18 @@ class EditorUiTest {
         assertTrue("gallery file is empty", size > 1000)
 
         rule.onNodeWithText("Close").performClick()
+
+        // The wide layout used on tablets and sideways phones.
+        rule.activityRule.scenario.onActivity {
+            it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+        Thread.sleep(2000)
+        screenshot("6-landscape")
+        rule.onNodeWithText("Split").assertExists()
+        rule.activityRule.scenario.onActivity {
+            it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        Thread.sleep(2000)
         rule.onNodeWithText("Features").performClick()
         screenshot("5-features")
     }
