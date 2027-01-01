@@ -38,15 +38,20 @@ class EditorUiTest {
     private fun screenshot(name: String) {
         rule.waitForIdle()
         Thread.sleep(2500)
-        val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return
+        val full = instrumentation.uiAutomation.takeScreenshot() ?: return
+        // A small JPEG is enough to review the layout.
+        val scale = 480f / maxOf(full.width, full.height)
+        val bitmap = Bitmap.createScaledBitmap(
+            full, (full.width * scale).toInt(), (full.height * scale).toInt(), true
+        )
         val resolver = instrumentation.targetContext.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
-            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.DISPLAY_NAME, "$name.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RajuShots")
         }
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
-        resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.JPEG, 60, it) }
     }
 
     @Test
