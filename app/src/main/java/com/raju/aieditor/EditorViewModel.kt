@@ -152,10 +152,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (project.clips.isEmpty() || busy) return
         tempFile.delete()
         export = ExportState.Running(0)
+        val portrait = project.ratio.value < 1f
         try {
             exporter.start(
                 project, shortSide, tempFile,
-                onDone = { width, height -> finishExport(width, height) },
+                // A portrait video may be stored sideways with a rotation tag,
+                // so report the size the way it is actually shown.
+                onDone = { width, height ->
+                    if (portrait && width > height) finishExport(height, width)
+                    else finishExport(width, height)
+                },
                 onError = { fail(it) },
             )
         } catch (e: Exception) {

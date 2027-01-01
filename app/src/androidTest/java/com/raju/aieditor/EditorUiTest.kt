@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -88,6 +89,7 @@ class EditorUiTest {
         screenshot("4-export-done")
         val state = vm.export
         assertTrue("export state: $state", state is ExportState.Done)
+        assertTrue("portrait size expected: $state", state.toString().contains("1080×1920"))
         val size = instrumentation.targetContext.contentResolver
             .openInputStream((state as ExportState.Done).uri)!!.use { it.readBytes().size }
         assertTrue("gallery file is empty", size > 1000)
@@ -100,7 +102,7 @@ class EditorUiTest {
         }
         Thread.sleep(2000)
         screenshot("6-landscape")
-        rule.onNodeWithText("Split").assertExists()
+        rule.onNodeWithText("Right").assertIsDisplayed()
         rule.activityRule.scenario.onActivity {
             it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }

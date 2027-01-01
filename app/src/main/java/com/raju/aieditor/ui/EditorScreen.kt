@@ -166,10 +166,7 @@ fun EditorScreen(vm: EditorViewModel) {
                 onCancel = { trimId = null }
             )
         } else {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            Row(Modifier.fillMaxWidth()) {
                 val has = active != null
                 ToolButton(Icons.Default.ContentCut, "Split", has) { vm.split() }
                 ToolButton(Icons.Default.Straighten, "Trim", has) {
@@ -325,10 +322,10 @@ private fun ClipBlock(item: Clip, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ToolButton(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun RowScope.ToolButton(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
     val tint = if (enabled) Color.White else Color.DarkGray
     Column(
-        Modifier.width(64.dp).clip(RoundedCornerShape(8.dp))
+        Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, onClick = onClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
