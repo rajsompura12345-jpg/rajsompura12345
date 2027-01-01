@@ -1,0 +1,93 @@
+package com.raju.aieditor
+
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.MediaStore
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** Uses the real screen the way a person would: add, split, undo, delete, export. */
+@RunWith(AndroidJUnit4::class)
+class EditorUiTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<MainActivity>()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    private fun asset(name: String): Uri {
+        val file = File(instrumentation.targetContext.cacheDir, "ui_$name")
+        instrumentation.context.assets.open(name).use { input ->
+            file.outputStream().use { input.copyTo(it) }
+        }
+        return Uri.fromFile(file)
+    }
+
+    /** Pictures of the screen, kept in the gallery so the workflow can collect them. */
+    private fun screenshot(name: String) {
+        rule.waitForIdle()
+        Thread.sleep(2500)
+        val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return
+        val resolver = instrumentation.targetContext.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RajuShots")
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
+        resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun editAndExport() {
+        val vm = ViewModelProvider(rule.activity)[EditorViewModel::class.java]
+        rule.runOnUiThread {
+            vm.addVideos(listOf(asset("clip_sound.mp4"), asset("clip_silent.mp4")))
+        }
+        rule.waitUntil(30_000) { vm.project.clips.size == 2 }
+        screenshot("1-editor")
+
+        rule.runOnUiThread { vm.positionMs = 1500 }
+        rule.onNodeWithText("Split").performClick()
+        rule.waitUntil(5_000) { vm.project.clips.size == 3 }
+
+        rule.onNodeWithContentDescription("Undo").performClick()
+        rule.waitUntil(5_000) { vm.project.clips.size == 2 }
+
+        rule.onNodeWithText("Delete").performClick()
+        rule.waitUntil(5_000) { vm.project.clips.size == 1 }
+        rule.onNodeWithContentDescription("Undo").performClick()
+        rule.waitUntil(5_000) { vm.project.clips.size == 2 }
+
+        rule.onNodeWithText("Trim").performClick()
+        screenshot("2-trim")
+        rule.onNodeWithText("Cancel").performClick()
+
+        rule.onNodeWithText("Export").performClick()
+        screenshot("3-export-dialog")
+        rule.onNodeWithText("Start export").performClick()
+        rule.waitUntil(300_000) {
+            vm.export is ExportState.Done || vm.export is ExportState.Failed
+        }
+        screenshot("4-export-done")
+        val state = vm.export
+        assertTrue("export state: $state", state is ExportState.Done)
+        val size = instrumentation.targetContext.contentResolver
+            .openInputStream((state as ExportState.Done).uri)!!.use { it.readBytes().size }
+        assertTrue("gallery file is empty", size > 1000)
+
+        rule.onNodeWithText("Close").performClick()
+        rule.onNodeWithText("Features").performClick()
+        screenshot("5-features")
+    }
+}

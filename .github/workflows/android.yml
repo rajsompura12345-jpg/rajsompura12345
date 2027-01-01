@@ -27,23 +27,6 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Extract Android project from ZIP
-        run: |
-          COUNT=$(find . -maxdepth 1 -type f -iname '*.zip' | wc -l)
-          if [ "$COUNT" -ne 1 ]; then
-            echo "::error::Repo me sirf 1 ZIP honi chahiye. Abhi mili: $COUNT"
-            exit 1
-          fi
-          ZIP=$(find . -maxdepth 1 -type f -iname '*.zip')
-          mkdir -p "$RUNNER_TEMP/src"
-          unzip -q "$ZIP" -d "$RUNNER_TEMP/src"
-          SETTINGS=$(find "$RUNNER_TEMP/src" -name settings.gradle.kts | head -n 1)
-          if [ -z "$SETTINGS" ]; then
-            echo "::error::ZIP ke andar settings.gradle.kts nahi mili"
-            exit 1
-          fi
-          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
-
       - name: Install Android SDK 35
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -66,7 +49,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
-          gradle -p "$PROJECT_DIR" assembleDebug --stacktrace 2>&1 | tee build.log
+          gradle testDebugUnitTest assembleDebug --stacktrace 2>&1 | tee build.log
 
       - name: Show errors on the summary page
         if: failure()
@@ -75,7 +58,7 @@ jobs:
           {
             echo '### Build errors'
             echo '```'
-            grep -E -A8 '^e: |What went wrong' build.log | head -n 60
+            grep -E -A8 '^e: |FAILED|What went wrong' build.log | head -n 60
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -83,7 +66,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: RAJU-AI-EDITOR-APK
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
       - name: Publish APK to Releases
@@ -92,7 +75,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           APK="$RUNNER_TEMP/RAJU-AI-EDITOR-$GITHUB_RUN_NUMBER.apk"
-          cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" "$APK"
+          cp "app/build/outputs/apk/debug/app-debug.apk" "$APK"
           gh release create "build-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" "$APK" \
             --title "RAJU AI EDITOR build $GITHUB_RUN_NUMBER" \
             --notes "Install karne ke liye .apk file download karein." \

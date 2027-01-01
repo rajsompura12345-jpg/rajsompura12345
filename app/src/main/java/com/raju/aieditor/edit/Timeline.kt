@@ -1,0 +1,123 @@
+package com.raju.aieditor.edit
+
+/*
+ * Timeline rules in plain Kotlin (no Android), so they can be unit tested.
+ * A clip only remembers which part of the original video to use.
+ * The original file is never changed.
+ */
+
+const val MIN_CLIP_MS = 200L
+
+data class Clip(
+    val id: Long,
+    val uri: String,
+    val name: String,
+    val sourceDurationMs: Long,
+    val startMs: Long = 0L,
+    val endMs: Long = sourceDurationMs,
+) {
+    val durationMs: Long get() = endMs - startMs
+}
+
+enum class CanvasRatio(val label: String, private val w: Int, private val h: Int) {
+    PORTRAIT("9:16", 9, 16),
+    LANDSCAPE("16:9", 16, 9),
+    SQUARE("1:1", 1, 1),
+    FEED("4:5", 4, 5);
+
+    val value: Float get() = w.toFloat() / h
+
+    /** Width and height in pixels. shortSide is 1080 for 1080p and 2160 for 4K. */
+    fun outputSize(shortSide: Int): Pair<Int, Int> =
+        if (w <= h) shortSide to shortSide * h / w else shortSide * w / h to shortSide
+}
+
+data class Project(
+    val clips: List<Clip> = emptyList(),
+    val ratio: CanvasRatio = CanvasRatio.PORTRAIT,
+    /** true: crop to fill the frame. false: fit inside with black bars. */
+    val fill: Boolean = false,
+)
+
+fun List<Clip>.totalMs(): Long = sumOf { it.durationMs }
+
+fun List<Clip>.startOf(index: Int): Long = take(index).sumOf { it.durationMs }
+
+fun List<Clip>.nextId(): Long = (maxOfOrNull { it.id } ?: 0L) + 1
+
+/** Which clip is at this timeline position, and how far inside it. */
+fun List<Clip>.locate(positionMs: Long): Pair<Int, Long>? {
+    if (isEmpty()) return null
+    var remaining = positionMs.coerceIn(0L, totalMs())
+    forEachIndexed { index, clip ->
+        if (remaining < clip.durationMs) return index to remaining
+        remaining -= clip.durationMs
+    }
+    return lastIndex to last().durationMs
+}
+
+/** Cuts the clip under positionMs into two. Does nothing if a piece would be too short. */
+fun List<Clip>.splitAt(positionMs: Long): List<Clip> {
+    val (index, offset) = locate(positionMs) ?: return this
+    val clip = this[index]
+    if (offset < MIN_CLIP_MS || clip.durationMs - offset < MIN_CLIP_MS) return this
+    val cut = clip.startMs + offset
+    return toMutableList().also {
+        it[index] = clip.copy(endMs = cut)
+        it.add(index + 1, clip.copy(id = nextId(), startMs = cut))
+    }
+}
+
+fun List<Clip>.trim(id: Long, startMs: Long, endMs: Long): List<Clip> = map { clip ->
+    if (clip.id != id) {
+        clip
+    } else {
+        val length = clip.sourceDurationMs
+        val start = startMs.coerceIn(0L, (length - MIN_CLIP_MS).coerceAtLeast(0L))
+        val end = endMs.coerceIn((start + MIN_CLIP_MS).coerceAtMost(length), length)
+        clip.copy(startMs = start, endMs = end)
+    }
+}
+
+fun List<Clip>.without(id: Long): List<Clip> = filterNot { it.id == id }
+
+/** by = -1 moves the clip earlier, +1 later. */
+fun List<Clip>.move(id: Long, by: Int): List<Clip> {
+    val from = indexOfFirst { it.id == id }
+    val to = from + by
+    if (from < 0 || to !in indices) return this
+    return toMutableList().also { it.add(to, it.removeAt(from)) }
+}
+
+fun List<Clip>.duplicate(id: Long): List<Clip> {
+    val index = indexOfFirst { it.id == id }
+    if (index < 0) return this
+    return toMutableList().also { it.add(index + 1, this[index].copy(id = nextId())) }
+}
+
+/** Undo and redo. */
+class History(private val limit: Int = 50) {
+    private val past = ArrayDeque<Project>()
+    private val future = ArrayDeque<Project>()
+
+    val canUndo: Boolean get() = past.isNotEmpty()
+    val canRedo: Boolean get() = future.isNotEmpty()
+
+    fun record(previous: Project) {
+        past.addLast(previous)
+        if (past.size > limit) past.removeFirst()
+        future.clear()
+    }
+
+    fun undo(current: Project): Project? {
+        val previous = past.removeLastOrNull() ?: return null
+        future.addLast(current)
+        return previous
+    }
+
+    fun redo(current: Project): Project? {
+        val next = future.removeLastOrNull() ?: return null
+        past.addLast(current)
+        return next
+    }
+}
