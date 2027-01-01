@@ -16,6 +16,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.raju.aieditor.edit.Transition
+import com.raju.aieditor.edit.totalMs
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -111,7 +112,8 @@ class EditorUiTest {
         rule.onNodeWithContentDescription("Play").performClick()
         Thread.sleep(1500)
         screenshot("3d-playing")
-        rule.onNodeWithContentDescription("Pause").performClick()
+        // The screen is never idle while playing, so wait for playback to reach the end.
+        rule.waitUntil(30_000) { vm.positionMs >= vm.project.clips.totalMs() }
 
         rule.onNodeWithText("Export").performClick()
         screenshot("3e-export-dialog")

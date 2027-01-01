@@ -51,6 +51,8 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 
+private const val TEXT_ENTRY_MS = 300L
+
 /** What the lower part of the editor is showing. */
 private enum class OpenPanel { NONE, TRIM, TEXT, MUSIC, TRANSITION }
 
@@ -251,7 +253,14 @@ fun EditorScreen(vm: EditorViewModel) {
                         saved = vm.project.texts.any { it.id == layer.id },
                         onChange = { vm.draftText = it },
                         onEditWords = { typing = true },
-                        onSave = { vm.saveText(layer); closePanel() },
+                        onSave = {
+                            vm.saveText(layer)
+                            // Step past the entry animation so the saved text can be seen.
+                            if (vm.positionMs in layer.startMs until layer.startMs + TEXT_ENTRY_MS) {
+                                seek((layer.startMs + TEXT_ENTRY_MS).coerceAtMost(layer.endMs - 1))
+                            }
+                            closePanel()
+                        },
                         onDelete = { vm.deleteText(layer.id); closePanel() },
                         onCancel = closePanel
                     )
